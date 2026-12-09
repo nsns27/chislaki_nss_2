@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
-
+import mpmath as mp
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -1347,53 +1347,154 @@ def task5() -> None:
     fig.savefig(OUT / 'task5_history.png', dpi=180)
     plt.close(fig)
 
+def golden_section_mp(func, a, b, eps_x):
+    """Золотое сечение с арифметикой mpmath."""
+    phi = (1 + mp.sqrt(5)) / 2
+    rho = 1 / phi
+
+    n_f = 0
+    func(a)
+    func(b)
+    n_f += 2
+
+    c = b - rho * (b - a)
+    d = a + rho * (b - a)
+
+    fc = func(c)
+    fd = func(d)
+    n_f += 2
+
+    while b - a > 2 * eps_x:
+        if fc <= fd:
+            b = d
+            d = c
+            fd = fc
+
+            c = b - rho * (b - a)
+            fc = func(c)
+        else:
+            a = c
+            c = d
+            fc = fd
+
+            d = a + rho * (b - a)
+            fd = func(d)
+
+        n_f += 1
+
+    x_hat = (a + b) / 2
+    f_hat = func(x_hat)
+    n_f += 1
+
+    return x_hat, f_hat, a, b, n_f
+
 
 def task6() -> None:
     rows = []
-    eps = 1e-06
+    eps = 1e-6
 
-    for fname, original in [('f3', f3), ('f5', f5)]:
-        for scale in [1e-12, 1.0, 1000000000000.0]:
-            for shift in [0.0, 1e+16]:
 
-                def scaled(x, A=scale, B=shift, fn=original):
-                    return A * fn(x) + B
+    scales = ['1e-12', '1', '1e12']
+    shifts = ['0', '1e16']
 
-                res = golden_section(
-                    scaled,
-                    A0,
-                    B0,
-                    eps_x=eps
-                )
+    with mp.workdps(80):
+        c0_mp = mp.mpf('0.37')
+        a_mp = mp.mpf('-2')
+        b_mp = mp.mpf('2')
+        eps_mp = mp.mpf('1e-6')
 
-                ex = abs(res.x - C0)
-                ef_original = original(res.x) - 0.0
+        for fname in ['f3', 'f5']:
+            power = 2 if fname == 'f3' else 4
 
-                rows.append({
-                    'function': fname,
-                    'A': scale,
-                    'B': shift,
-                    'x_hat': res.x,
-                    'a_final': res.interval[0],
-                    'b_final': res.interval[1],
-                    'L': res.interval[1] - res.interval[0],
-                    'Nf': res.n_f,
-                    'Ex_original': ex,
-                    'Ef_original': ef_original,
-                    'stop_reason': res.stop_reason
-                })
+            def original_mp(x):
+                return (x - c0_mp) ** power
 
-                print(
-                    f'{fname} A={scale:.0e} B={shift:.0e} '
-                    f'x={res.x:.10g} '
-                    f'L={res.interval[1] - res.interval[0]:.3e} '
-                    f'Nf={res.n_f} Ex={ex:.3e} '
-                    f'Ef(orig)={ef_original:.3e} '
-                    f'stop={res.stop_reason}'
-                )
+            for scale_str in scales:
+                for shift_str in shifts:
+                    A_mp = mp.mpf(scale_str)
+                    B_mp = mp.mpf(shift_str)
+
+
+                    def scaled_mp(x):
+                        return A_mp * original_mp(x) + B_mp
+
+
+                    A_float = float(scale_str)
+                    B_float = float(shift_str)
+                    original_float = f3 if fname == 'f3' else f5
+
+                    def scaled_float(x):
+                        return A_float * original_float(x) + B_float
+
+                    res_float = golden_section(
+                        scaled_float,
+                        A0,
+                        B0,
+                        eps_x=eps
+                    )
+
+
+                    (
+                        x_mp,
+                        f_mp,
+                        left_mp,
+                        right_mp,
+                        nf_mp
+                    ) = golden_section_mp(
+                        scaled_mp,
+                        a_mp,
+                        b_mp,
+                        eps_mp
+                    )
+
+                    ex_float = abs(res_float.x - C0)
+                    ef_float = original_float(res_float.x)
+
+                    ex_mp = abs(x_mp - c0_mp)
+                    ef_mp = original_mp(x_mp)
+
+                    row = {
+                        'function': fname,
+                        'A': scale_str,
+                        'B': shift_str,
+
+                        'float_x': res_float.x,
+                        'float_L': (
+                            res_float.interval[1]
+                            - res_float.interval[0]
+                        ),
+                        'float_Nf': res_float.n_f,
+                        'float_Ex': ex_float,
+                        'float_Ef_original': ef_float,
+                        'float_stop': res_float.stop_reason,
+
+                        'mpmath_x': mp.nstr(x_mp, 30),
+                        'mpmath_L': mp.nstr(right_mp - left_mp, 10),
+                        'mpmath_Nf': nf_mp,
+                        'mpmath_Ex': mp.nstr(ex_mp, 10),
+                        'mpmath_Ef_original': mp.nstr(ef_mp, 10)
+                    }
+
+                    rows.append(row)
+
+                    print(
+                        f'\n{fname}, A={scale_str}, B={shift_str}'
+                    )
+
+                    print(
+                        f'  float:  x={res_float.x:.12g}, '
+                        f'Ex={ex_float:.3e}, '
+                        f'Nf={res_float.n_f}, '
+                        f'stop={res_float.stop_reason}'
+                    )
+
+                    print(
+                        f'  mpmath: x={mp.nstr(x_mp, 15)}, '
+                        f'Ex={mp.nstr(ex_mp, 5)}, '
+                        f'Nf={nf_mp}'
+                    )
 
     write_csv('task6_scaling.csv', rows)
-
 
 def task7() -> None:
     rows = []
